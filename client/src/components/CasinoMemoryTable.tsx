@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { CasinoCard, CasinoGuessResult, CasinoRoundPublic, EraId } from '../types.ts';
 import { sound } from '../utils/sound.ts';
+import { findClosestPocketIndex, ROULETTE_POCKETS, TemporalRoulette } from './TemporalRoulette.tsx';
 
 interface CasinoMemoryTableProps {
   tokens: number;
@@ -10,11 +11,21 @@ interface CasinoMemoryTableProps {
   onJumpYear: (year: number) => void;
 }
 
+const SPIN_DURATION_MS = 2400;
+
+const CONFETTI_ITEMS = Array.from({ length: 16 }, (_, idx) => ({
+  left: `${8 + ((idx * 17) % 84)}%`,
+  delay: `${(idx % 5) * 0.07}s`,
+  dur: `${1.15 + (idx % 4) * 0.16}s`,
+  color: ['#fbbf24', '#38bdf8', '#f472b6', '#34d399'][idx % 4],
+  rot: `${(idx * 47) % 360}deg`
+}));
+
 function getPlayerRank(cardsCount: number, tokens: number): string {
-  if (cardsCount >= 8 || tokens >= 400) return '👑 Grand Conservateur All-In';
+  if (cardsCount >= 8 || tokens >= 400) return '👑 Grand Conservateur';
   if (cardsCount >= 4 || tokens >= 220) return '🎩 As de la Mémoire';
   if (cardsCount >= 1) return '🃏 Explorateur Chanceux';
-  return '🪙 Visiteur Débutant';
+  return '🪙 Visiteur';
 }
 
 export default function CasinoMemoryTable({
@@ -26,26 +37,48 @@ export default function CasinoMemoryTable({
 }: CasinoMemoryTableProps) {
   const [round, setRound] = useState<CasinoRoundPublic | null>(null);
   const [result, setResult] = useState<CasinoGuessResult | null>(null);
-  const [bet, setBet] = useState<number>(15);
+  const [bet, setBet] = useState<number>(10);
   const [streak, setStreak] = useState<number>(0);
   const [preferredEra, setPreferredEra] = useState<EraId | ''>('');
-  const [loading, setLoading] = useState<boolean>(false);
+  const [spinning, setSpinning] = useState<boolean>(false);
+  const [submitting, setSubmitting] = useState<boolean>(false);
+  const [wheelAngle, setWheelAngle] = useState<number>(0);
+  const [winBurst, setWinBurst] = useState<boolean>(false);
+  const [loseShake, setLoseShake] = useState<boolean>(false);
+  const [tokenPop, setTokenPop] = useState<string | null>(null);
+  const [showAlbum, setShowAlbum] = useState<boolean>(false);
   const [error, setError] = useState<string>('');
+
   const abortRef = useRef<AbortController | null>(null);
+  const spinTimerRef = useRef<number | null>(null);
+  const burstTimerRef = useRef<number | null>(null);
+  const shakeTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    return () => abortRef.current?.abort();
+    return () => {
+      abortRef.current?.abort();
+      if (spinTimerRef.current !== null) window.clearTimeout(spinTimerRef.current);
+      if (burstTimerRef.current !== null) window.clearTimeout(burstTimerRef.current);
+      if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+    };
   }, []);
 
   const spinRoulette = async () => {
+    if (spinning || submitting) return;
     abortRef.current?.abort();
+    if (spinTimerRef.current !== null) window.clearTimeout(spinTimerRef.current);
+
     const controller = new AbortController();
     abortRef.current = controller;
 
-    sound.spin();
-    setLoading(true);
     setError('');
     setResult(null);
+    setRound(null);
+    setWinBurst(false);
+    setLoseShake(false);
+    setTokenPop(null);
+    setSpinning(true);
+    sound.rouletteTicks(SPIN_DURATION_MS);
 
     try {
       const res = await fetch('/api/casino/round', {
@@ -57,30 +90,45 @@ export default function CasinoMemoryTable({
         }),
         signal: controller.signal
       });
-      if (!res.ok) throw new Error('Impossible de faire tourner la roulette.');
+      if (!res.ok) throw new Error('Tirage impossible');
       const data = (await res.json()) as { round: CasinoRoundPublic };
-      setRound(data.round);
+
+      // Calcul d'angle cumulatif vers la case correspondant à l'année tirée
+      const pocketIdx = findClosestPocketIndex(data.round.year);
+      const sliceDeg = 360 / ROULETTE_POCKETS.length;
+      const desiredMod = (360 - pocketIdx * sliceDeg) % 360;
+      setWheelAngle((prev) => {
+        const currentMod = ((prev % 360) + 360) % 360;
+        const delta = (desiredMod - currentMod + 360) % 360;
+        return prev + 1800 + delta;
+      });
+
       if (tokens > 0 && bet > tokens) {
         setBet(Math.max(5, Math.min(tokens, 25)));
       }
+
+      spinTimerRef.current = window.setTimeout(() => {
+        setRound(data.round);
+        setSpinning(false);
+        sound.token();
+      }, SPIN_DURATION_MS);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setError('La roulette temporelle a eu un hoquet. Réessaie !');
+        setSpinning(false);
+        setError('La roulette a glissé. Réessaie !');
       }
-    } finally {
-      setLoading(false);
     }
   };
 
   const submitGuess = async (guessReal: boolean) => {
-    if (!round || loading) return;
+    if (!round || spinning || submitting) return;
     const effectiveBet = tokens >= 5 ? Math.min(bet, tokens) : 5;
 
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
 
-    setLoading(true);
+    setSubmitting(true);
     setError('');
 
     try {
@@ -102,227 +150,354 @@ export default function CasinoMemoryTable({
       if (data.result.correct) {
         sound.win();
         setStreak((s) => s + 1);
-        if (data.result.cardWon) {
-          onUnlockCard(data.result.cardWon);
-        }
+        setWinBurst(true);
+        setTokenPop(`+${data.result.tokensDelta} 🪙`);
+        if (data.result.cardWon) onUnlockCard(data.result.cardWon);
+        if (burstTimerRef.current !== null) window.clearTimeout(burstTimerRef.current);
+        burstTimerRef.current = window.setTimeout(() => {
+          setWinBurst(false);
+          setTokenPop(null);
+        }, 1600);
       } else {
         sound.lose();
         setStreak(0);
+        setLoseShake(true);
+        setTokenPop(`${data.result.tokensDelta} 🪙`);
+        if (shakeTimerRef.current !== null) window.clearTimeout(shakeTimerRef.current);
+        shakeTimerRef.current = window.setTimeout(() => {
+          setLoseShake(false);
+          setTokenPop(null);
+        }, 1000);
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setError('Impossible de valider ton pari. Relance un tirage.');
+        setError('Relance un tour de roulette.');
       }
     } finally {
-      setLoading(false);
+      setSubmitting(false);
     }
   };
 
-  const betChoices = [10, 25, 50];
+  const selectChip = (amount: number) => {
+    sound.chip();
+    setBet(amount);
+  };
+
+  const moodAvatar =
+    round?.bluffMood === 'malicieux' ? '😼' : round?.bluffMood === 'enigmatique' ? '🦊' : '🦉';
+  const allInAmount = Math.max(5, Math.min(500, tokens));
 
   return (
-    <section aria-label="La Table des Souvenirs — Casino et IA">
-      <div className="casino-grid">
-        <div className="panel-box">
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.75rem', flexWrap: 'wrap' }}>
-            <div>
-              <h1 style={{ margin: 0, fontSize: '1.35rem' }}>
-                🎰 La Table des Souvenirs (Casino + IA)
-              </h1>
-              <p style={{ margin: '0.25rem 0 0', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-                Mise tes Jetons de Mémoire (zéro argent réel) et déjoue le bluff de la Croupière IA !
-              </p>
-            </div>
-            <span className="pill pill-gold">Série : {streak} 🔥</span>
-          </div>
+    <section className="casino-stage" aria-label="La Table des Souvenirs — Casino et IA">
+      {winBurst && (
+        <div className="confetti-layer" aria-hidden="true">
+          {CONFETTI_ITEMS.map((c, idx) => (
+            <span
+              key={idx}
+              className="confetti-piece"
+              style={
+                {
+                  left: c.left,
+                  backgroundColor: c.color,
+                  '--dur': c.dur,
+                  '--delay': c.delay,
+                  '--rot': c.rot
+                } as React.CSSProperties
+              }
+            />
+          ))}
+        </div>
+      )}
 
-          <div
-            style={{
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: '0.6rem',
-              alignItems: 'center',
-              marginTop: '1rem'
-            }}
+      <div className="casino-centerpiece">
+        {/* Barre supérieure compacte */}
+        <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'center' }}>
+          <span className="comic-pill comic-pill--gold">🔥 Série {streak}</span>
+          <span className="comic-pill">{getPlayerRank(cards.length, tokens)}</span>
+          <button type="button" className="comic-pill" onClick={() => setShowAlbum(true)}>
+            🃏 Album ({cards.length})
+          </button>
+          <select
+            value={preferredEra}
+            disabled={spinning}
+            onChange={(e) => setPreferredEra(e.target.value as EraId | '')}
+            aria-label="Filtrer la roulette par ère"
+            className="comic-pill"
+            style={{ cursor: 'pointer' }}
           >
-            <label style={{ fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: '0.4rem' }}>
-              <span>Ère ciblée :</span>
-              <select
-                value={preferredEra}
-                onChange={(e) => setPreferredEra(e.target.value as EraId | '')}
-                style={{
-                  background: 'rgba(4,10,22,0.8)',
-                  color: 'var(--text-main)',
-                  border: '1px solid var(--border-color)',
-                  borderRadius: '8px',
-                  padding: '0.35rem 0.55rem'
-                }}
-              >
-                <option value="">Toutes les ères (2006–2046)</option>
-                <option value="web2">2006–2012 · Web 2.0</option>
-                <option value="memes">2013–2022 · Mèmes</option>
-                <option value="ai">2023–2032 · IA & Spatial</option>
-                <option value="solarpunk">2033–2046 · Solarpunk</option>
-              </select>
-            </label>
+            <option value="">Toutes ères (2006–46)</option>
+            <option value="web2">2006–2012 · Web 2.0</option>
+            <option value="memes">2013–2022 · Mèmes</option>
+            <option value="ai">2023–2032 · IA</option>
+            <option value="solarpunk">2033–2046 · Solarpunk</option>
+          </select>
+        </div>
+
+        {error && (
+          <div className="comic-pill" style={{ background: '#fda4af' }}>
+            {error}
+          </div>
+        )}
+
+        <div className="casino-table-layout">
+          {/* Colonne gauche : La Roulette BD & les Jetons de poker */}
+          <div className="casino-wheel-col">
+            <TemporalRoulette
+              spinning={spinning}
+              wheelAngle={wheelAngle}
+              winFlash={winBurst}
+              targetYear={round?.year ?? null}
+              onSpinClick={spinRoulette}
+            />
 
             <button
               type="button"
-              className="btn btn-gold"
-              disabled={loading}
+              className="comic-btn comic-btn--gold"
+              disabled={spinning || submitting}
               onClick={spinRoulette}
+              style={{ fontSize: '1.02rem', padding: '0.62rem 1.3rem' }}
             >
-              {loading ? 'Tirage en cours...' : round && !result ? '🔄 Relancer la Roulette' : '🎡 Lancer la Roulette Temporelle'}
+              {spinning
+                ? '✨ La bille tourne...'
+                : round && !result
+                  ? '🔄 Relancer la Roulette'
+                  : '🎰 LANCER LA ROULETTE'}
             </button>
+
+            <div className="poker-chip-row" role="group" aria-label="Choisir la mise en jetons">
+              {[
+                { label: '10', val: 10, bg: '#38bdf8' },
+                { label: '25', val: 25, bg: '#f472b6' },
+                { label: '50', val: 50, bg: '#fbbf24' },
+                { label: 'MAX', val: allInAmount, bg: '#fb7185' }
+              ].map((chip) => {
+                const active = bet === chip.val;
+                return (
+                  <button
+                    key={chip.label}
+                    type="button"
+                    disabled={spinning}
+                    onClick={() => selectChip(chip.val)}
+                    className={`poker-chip ${active ? 'poker-chip--active' : ''}`}
+                    style={{ '--chip-bg': chip.bg } as React.CSSProperties}
+                    title={`Miser ${chip.val} jetons`}
+                  >
+                    <span>{chip.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          {error && <p style={{ color: '#fda4af', marginTop: '0.75rem' }}>{error}</p>}
-
-          {!round && (
-            <div className="curator-bubble" style={{ marginTop: '1rem' }}>
-              <strong>Croupière IA :</strong> « Tes souvenirs de 2046 s’effilochent... Tire une carte à la roulette et devine si c’est une <em>vraie réussite humaine</em> ou une <em>hallucination de mon cru</em> ! »
-            </div>
-          )}
-
-          {round && (
-            <div
-              style={{
-                marginTop: '1rem',
-                padding: '1rem',
-                borderRadius: '14px',
-                border: '1px solid var(--border-color)',
-                background: 'rgba(6, 13, 28, 0.7)'
-              }}
-            >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: '0.5rem' }}>
-                <span className="rarity-tag rarity-rare">
-                  Année {round.year} · Cote ×{round.multiplier}
-                </span>
-                <span style={{ fontSize: '0.78rem', color: 'var(--text-muted)' }}>
-                  Humeur IA : <strong>{round.bluffMood}</strong>{' '}
-                  {round.aiPowered ? '(Gemini Live)' : '(Moteur Bluff Local)'}
-                </span>
+          {/* Colonne droite : La Croupière IA & la Carte à retournement 3D */}
+          <div className="casino-deal-col" style={{ position: 'relative' }}>
+            {tokenPop && (
+              <div
+                className={`token-float-pop ${tokenPop.startsWith('+') ? 'token-float-pop--win' : 'token-float-pop--lose'}`}
+                aria-live="polite"
+              >
+                {tokenPop}
               </div>
+            )}
 
-              <h2 style={{ margin: '0.6rem 0 0.35rem', fontSize: '1.15rem' }}>{round.title}</h2>
-              <p style={{ lineHeight: 1.5, margin: 0 }}>{round.claim}</p>
-
-              <div className="curator-bubble">
-                <strong>Indice de la Croupière IA :</strong> « {round.curatorHint} »
-              </div>
-
-              {!result ? (
-                <div>
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.45rem', alignItems: 'center', marginBottom: '0.85rem' }}>
-                    <span style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>Ta mise :</span>
-                    {betChoices.map((amt) => (
-                      <button
-                        key={amt}
-                        type="button"
-                        className={`era-tab ${bet === amt ? 'active' : ''}`}
-                        onClick={() => setBet(amt)}
-                      >
-                        {amt} jetons
-                      </button>
-                    ))}
-                    <button
-                      type="button"
-                      className={`era-tab ${bet === Math.max(5, tokens) ? 'active' : ''}`}
-                      onClick={() => setBet(Math.max(5, Math.min(500, tokens)))}
-                    >
-                      All-In ({Math.max(5, Math.min(500, tokens))})
-                    </button>
-                  </div>
-
-                  {tokens < 5 && (
-                    <p style={{ fontSize: '0.8rem', color: '#fde68a', marginBottom: '0.6rem' }}>
-                      Cagnotte basse : mise gratuite de secours (5 jetons) offerte par le musée !
-                    </p>
-                  )}
-
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.7rem' }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={loading}
-                      onClick={() => submitGuess(true)}
-                    >
-                      ✅ Vrai Souvenir du Musée
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-danger"
-                      disabled={loading}
-                      onClick={() => submitGuess(false)}
-                    >
-                      🌀 Hallucination de l'IA
-                    </button>
-                  </div>
+            {spinning && (
+              <div className="flip-face card-deal-in" style={{ textAlign: 'center', padding: '2rem 1.4rem' }}>
+                <div style={{ fontSize: '2.8rem' }} aria-hidden="true">
+                  🧐🎡✨
                 </div>
+                <h2 style={{ fontFamily: 'var(--font-title)', margin: '0.5rem 0 0.3rem' }}>
+                  Les jeux sont faits…
+                </h2>
+                <p style={{ margin: 0, fontWeight: 700, opacity: 0.78 }}>
+                  La Croupière IA prépare un souvenir (ou une belle hallucination) !
+                </p>
+              </div>
+            )}
+
+            {!spinning && !round && (
+              <div className="flip-face" style={{ textAlign: 'center', padding: '1.8rem 1.4rem' }}>
+                <div style={{ fontSize: '2.5rem' }} aria-hidden="true">
+                  🦉🃏
+                </div>
+                <h1 style={{ margin: '0.45rem 0', fontFamily: 'var(--font-title)', fontSize: '1.45rem' }}>
+                  Vrai Souvenir ou Hallucination ?
+                </h1>
+                <p style={{ margin: 0, fontWeight: 600, lineHeight: 1.5 }}>
+                  Choisis ton jeton, clique sur <strong>Lancer la Roulette</strong> et démasque le
+                  bluff de la Croupière IA pour gagner des cartes Collector !
+                </p>
+              </div>
+            )}
+
+            {!spinning && round && (
+              <div className={`flip-scene card-deal-in ${loseShake ? 'comic-shake' : ''}`}>
+                <div className={`flip-card ${result ? 'flip-card--flipped' : ''}`}>
+                  {/* Recto */}
+                  <div className="flip-face">
+                    <div
+                      style={{
+                        display: 'flex',
+                        justifyContent: 'space-between',
+                        alignItems: 'center',
+                        gap: '0.5rem',
+                        flexWrap: 'wrap'
+                      }}
+                    >
+                      <span className="rarity-pill">
+                        {round.year} · Cote ×{round.multiplier}
+                      </span>
+                      <span style={{ fontSize: '0.8rem', fontWeight: 800, opacity: 0.72 }}>
+                        Mise : {tokens >= 5 ? Math.min(bet, tokens) : 5} 🪙
+                      </span>
+                    </div>
+
+                    <h2
+                      style={{
+                        margin: '0.55rem 0 0.3rem',
+                        fontFamily: 'var(--font-title)',
+                        fontSize: '1.3rem'
+                      }}
+                    >
+                      {round.title}
+                    </h2>
+                    <p style={{ margin: 0, lineHeight: 1.48, fontWeight: 600 }}>{round.claim}</p>
+
+                    <div className="comic-speech">
+                      <strong>{moodAvatar} Croupière IA :</strong> « {round.curatorHint} »
+                    </div>
+
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.65rem' }}>
+                      <button
+                        type="button"
+                        className="comic-btn comic-btn--emerald"
+                        disabled={submitting || Boolean(result)}
+                        onClick={() => submitGuess(true)}
+                      >
+                        ✅ Vrai Souvenir
+                      </button>
+                      <button
+                        type="button"
+                        className="comic-btn comic-btn--rose"
+                        disabled={submitting || Boolean(result)}
+                        onClick={() => submitGuess(false)}
+                      >
+                        🌀 Hallucination
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Verso : Révélation 3D */}
+                  {result && (
+                    <div
+                      className="flip-face flip-face--back"
+                      style={{ background: result.correct ? '#ecfdf5' : '#fff1f2' }}
+                    >
+                      <div>
+                        <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', alignItems: 'center' }}>
+                          <span
+                            className="rarity-pill"
+                            style={{ background: result.correct ? '#6ee7b7' : '#fda4af' }}
+                          >
+                            {result.correct
+                              ? `🎉 Gagné ! +${result.tokensDelta} 🪙`
+                              : `💥 Perdu ! ${result.tokensDelta} 🪙`}
+                          </span>
+                          {result.cardWon && (
+                            <span className="rarity-pill" style={{ background: '#fde047' }}>
+                              🃏 Carte débloquée !
+                            </span>
+                          )}
+                        </div>
+                        <h2 style={{ margin: '0.6rem 0 0.35rem', fontFamily: 'var(--font-title)' }}>
+                          {result.curatorReply}
+                        </h2>
+                        <p style={{ margin: 0, lineHeight: 1.5, fontWeight: 600 }}>
+                          {result.explanation}
+                        </p>
+                      </div>
+
+                      <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', marginTop: '1rem' }}>
+                        <button
+                          type="button"
+                          className="comic-btn comic-btn--gold"
+                          onClick={spinRoulette}
+                        >
+                          🎡 Rejouer
+                        </button>
+                        {result.isReal && (
+                          <button
+                            type="button"
+                            className="comic-btn comic-btn--cyan"
+                            onClick={() => onJumpYear(round.year)}
+                          >
+                            🚪 Voir l’année {round.year}
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {showAlbum && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => setShowAlbum(false)}
+        >
+          <div className="comic-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="comic-modal-banner">
+              <h2 style={{ margin: 0, fontFamily: 'var(--font-title)', color: 'var(--ink)' }}>
+                🃏 Album Collector TCG ({cards.length})
+              </h2>
+              <button type="button" className="comic-btn" onClick={() => setShowAlbum(false)}>
+                ✕
+              </button>
+            </div>
+            <div className="comic-modal-body">
+              {cards.length === 0 ? (
+                <p style={{ fontWeight: 700, margin: 0 }}>
+                  Gagne une manche à la Roulette Temporelle pour débloquer ta première carte !
+                </p>
               ) : (
                 <div
                   style={{
-                    marginTop: '0.85rem',
-                    padding: '0.85rem',
-                    borderRadius: '10px',
-                    background: result.correct ? 'rgba(16, 185, 129, 0.16)' : 'rgba(244, 63, 94, 0.16)',
-                    border: `1px solid ${result.correct ? '#34d399' : '#fb7185'}`
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+                    gap: '0.65rem'
                   }}
                 >
-                  <strong>
-                    {result.correct
-                      ? `🎉 Gagné ! +${result.tokensDelta} jetons`
-                      : `💥 Perdu ! ${result.tokensDelta} jetons`}
-                  </strong>
-                  <p style={{ margin: '0.35rem 0' }}>{result.curatorReply}</p>
-                  <p style={{ margin: '0.35rem 0', fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-                    {result.explanation}
-                  </p>
-                  <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap', marginTop: '0.6rem' }}>
-                    <button type="button" className="btn btn-gold" onClick={spinRoulette}>
-                      🎡 Rejouer
-                    </button>
-                    {result.isReal && (
-                      <button type="button" className="btn" onClick={() => onJumpYear(round.year)}>
-                        🚪 Visiter l'année {round.year}
-                      </button>
-                    )}
-                  </div>
+                  {cards.map((card) => (
+                    <div
+                      key={card.id}
+                      style={{
+                        border: '2.5px solid var(--ink)',
+                        borderRadius: '14px',
+                        padding: '0.65rem',
+                        background: '#ffffff',
+                        boxShadow: '3px 3px 0 var(--ink)'
+                      }}
+                    >
+                      <span className="rarity-pill">{card.year}</span>
+                      <div style={{ fontWeight: 800, marginTop: '0.35rem', fontSize: '0.88rem' }}>
+                        {card.title}
+                      </div>
+                      <div style={{ fontSize: '0.75rem', opacity: 0.72, marginTop: '0.2rem' }}>
+                        {card.flavor}
+                      </div>
+                    </div>
+                  ))}
                 </div>
               )}
             </div>
-          )}
+          </div>
         </div>
-
-        <aside className="panel-box">
-          <h2 style={{ margin: '0 0 0.4rem', fontSize: '1.1rem' }}>🃏 Album Collector TCG</h2>
-          <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-            Rang actuel : <strong>{getPlayerRank(cards.length, tokens)}</strong>
-          </p>
-          <p style={{ margin: '0.25rem 0 0.75rem', fontSize: '0.84rem', color: 'var(--text-muted)' }}>
-            Solde : <strong style={{ color: '#fde68a' }}>{tokens} jetons</strong> · {cards.length} carte(s)
-          </p>
-
-          {cards.length === 0 ? (
-            <p style={{ fontSize: '0.85rem', color: 'var(--text-muted)' }}>
-              Remporte une manche à la Roulette Temporelle pour débloquer ta première carte collector !
-            </p>
-          ) : (
-            <div className="tcg-grid">
-              {cards.map((card) => (
-                <div key={card.id} className="tcg-card">
-                  <span className={`rarity-tag rarity-${card.rarity}`}>{card.year}</span>
-                  <div style={{ fontWeight: 700, marginTop: '0.35rem' }}>{card.title}</div>
-                  <div style={{ color: 'var(--text-muted)', marginTop: '0.25rem', fontSize: '0.75rem' }}>
-                    {card.flavor}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </aside>
-      </div>
+      )}
     </section>
   );
 }
-

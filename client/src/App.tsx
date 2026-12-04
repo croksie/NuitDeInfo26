@@ -1,7 +1,7 @@
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { EraRoomScene } from './components/EraRoomScene.tsx';
+import { FloatingCorners } from './components/FloatingCorners.tsx';
 import { HallScene } from './components/HallScene.tsx';
-import { MemoryHud } from './components/MemoryHud.tsx';
 import { TimelineControl } from './components/TimelineControl.tsx';
 import { yearToEra, type CasinoCard, type Exhibit } from './types.ts';
 import { isSoundMuted, setSoundMuted, sound } from './utils/sound.ts';
@@ -54,6 +54,8 @@ export function App() {
   const [year, setYear] = useState<number>(2026);
   const [exhibits, setExhibits] = useState<Exhibit[]>([]);
   const [loading, setLoading] = useState<boolean>(true);
+  const [rolling, setRolling] = useState<boolean>(false);
+  const [hoveredAction, setHoveredAction] = useState<string | null>(null);
 
   const [tokens, setTokens] = useState<number>(readInitialTokens);
   const [memorizedList, setMemorizedList] = useState<string[]>(readInitialMemorized);
@@ -64,6 +66,8 @@ export function App() {
   const [showAdd, setShowAdd] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(isSoundMuted);
 
+  const shellRef = useRef<HTMLDivElement | null>(null);
+  const rollTimerRef = useRef<number | null>(null);
   const memorizedIds = useMemo(() => new Set(memorizedList), [memorizedList]);
 
   useEffect(() => {
@@ -79,6 +83,41 @@ export function App() {
   }, [cards]);
 
   useEffect(() => {
+    return () => {
+      if (rollTimerRef.current !== null) {
+        window.clearTimeout(rollTimerRef.current);
+      }
+    };
+  }, []);
+
+  // Parallaxe 2.5D fluide sans aucun re-render React
+  useEffect(() => {
+    const el = shellRef.current;
+    if (!el) return;
+
+    let rafId = 0;
+    let nextPx = 0;
+    let nextPy = 0;
+
+    const onPointerMove = (e: PointerEvent) => {
+      nextPx = (e.clientX / window.innerWidth - 0.5) * 2;
+      nextPy = (e.clientY / window.innerHeight - 0.5) * 2;
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(() => {
+        el.style.setProperty('--px', nextPx.toFixed(3));
+        el.style.setProperty('--py', nextPy.toFixed(3));
+        rafId = 0;
+      });
+    };
+
+    window.addEventListener('pointermove', onPointerMove, { passive: true });
+    return () => {
+      window.removeEventListener('pointermove', onPointerMove);
+      if (rafId) window.cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  useEffect(() => {
     const controller = new AbortController();
     fetch('/api/exhibits', { signal: controller.signal })
       .then((res) => res.json())
@@ -91,7 +130,7 @@ export function App() {
     return () => controller.abort();
   }, []);
 
-  // Support des liens profonds (#year=2023&exhibit=ex-2023-gaussian) générés par le serveur MCP
+  // Support des liens profonds (#year=2023&exhibit=ex-2023-gaussian)
   useEffect(() => {
     if (exhibits.length === 0 || !window.location.hash) return;
     const params = new URLSearchParams(window.location.hash.slice(1));
@@ -111,7 +150,7 @@ export function App() {
     }
   }, [exhibits]);
 
-  const era = view === 'hall' ? 'ai' : yearToEra(year);
+  const era = view === 'hall' ? 'hall' : yearToEra(year);
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -123,6 +162,7 @@ export function App() {
 
   const handleGoHall = useCallback(() => {
     sound.click();
+    setHoveredAction(null);
     if (window.location.pathname !== '/') {
       window.history.replaceState(null, '', '/');
     }
@@ -131,18 +171,37 @@ export function App() {
 
   const handleEnterYear = useCallback((targetYear: number) => {
     sound.click();
+    setHoveredAction(null);
     setYear(targetYear);
     setView('room');
   }, []);
 
   const handlePullLever = useCallback(() => {
+    if (rolling) return;
     sound.spin();
+    setRolling(true);
+    setView('room');
+
     const yearsWithExhibits = Array.from(new Set(exhibits.map((e) => e.year)));
     const pool = yearsWithExhibits.length > 0 ? yearsWithExhibits : [2006, 2013, 2020, 2023, 2046];
-    const picked = pool[Math.floor(Math.random() * pool.length)];
-    setYear(picked);
-    setView('room');
-  }, [exhibits]);
+    const finalYear = pool[Math.floor(Math.random() * pool.length)];
+
+    let step = 0;
+    const totalSteps = 6;
+    const tick = () => {
+      step += 1;
+      if (step < totalSteps) {
+        const preview = 2006 + Math.floor(Math.random() * 41);
+        setYear(preview);
+        rollTimerRef.current = window.setTimeout(tick, 85);
+      } else {
+        setYear(finalYear);
+        setRolling(false);
+        sound.token();
+      }
+    };
+    rollTimerRef.current = window.setTimeout(tick, 85);
+  }, [exhibits, rolling]);
 
   const handleMemorize = useCallback(
     (exhibit: Exhibit) => {
@@ -184,9 +243,10 @@ export function App() {
   }, []);
 
   return (
-    <div className="app-shell" data-era={era}>
-      <MemoryHud
+    <div ref={shellRef} className="app-shell" data-era={era}>
+      <FloatingCorners
         view={view}
+        year={year}
         tokens={tokens}
         memorizedCount={memorizedList.length}
         totalExhibits={exhibits.length}
@@ -196,88 +256,107 @@ export function App() {
         onGoHall={handleGoHall}
         onGoCasino={() => {
           sound.click();
+          setHoveredAction(null);
           setView('casino');
-        }}
-        onOpenTours={() => {
-          sound.click();
-          setShowTours(true);
         }}
       />
 
-      <main className="stage-container">
-        {loading && exhibits.length === 0 ? (
-          <div className="panel-box">Chargement des archives temporelles 2006–2046...</div>
-        ) : (
-          <>
-            {view === 'hall' && (
-              <HallScene
-                exhibitsCount={exhibits.length}
-                onEnterEra={handleEnterYear}
-                onOpenCasino={() => {
+      {loading && exhibits.length === 0 ? (
+        <div
+          style={{
+            height: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center'
+          }}
+        >
+          <span className="comic-pill">✨ Ouverture des portes du musée...</span>
+        </div>
+      ) : (
+        <>
+          {view === 'hall' && (
+            <HallScene
+              onEnterEra={handleEnterYear}
+              onOpenCasino={() => {
+                sound.click();
+                setHoveredAction(null);
+                setView('casino');
+              }}
+              onOpenTours={() => {
+                sound.click();
+                setShowTours(true);
+              }}
+              onOpenAdd={() => {
+                sound.click();
+                setShowAdd(true);
+              }}
+              onHoverAction={setHoveredAction}
+            />
+          )}
+
+          {view === 'room' && (
+            <EraRoomScene
+              year={year}
+              exhibits={exhibits}
+              memorizedIds={memorizedIds}
+              onSelectExhibit={(ex) => {
+                sound.click();
+                setSelectedExhibit(ex);
+              }}
+              onHoverAction={setHoveredAction}
+            />
+          )}
+
+          {view === 'casino' && (
+            <Suspense
+              fallback={
+                <div className="casino-stage">
+                  <span className="comic-pill">🎰 Installation de la table...</span>
+                </div>
+              }
+            >
+              <CasinoMemoryTable
+                tokens={tokens}
+                cards={cards}
+                onTokensDelta={(delta) => setTokens((t) => Math.max(0, t + delta))}
+                onUnlockCard={handleUnlockCard}
+                onJumpYear={handleEnterYear}
+              />
+            </Suspense>
+          )}
+
+          {view === '404' && (
+            <Suspense fallback={null}>
+              <NotFound404
+                onGoHall={handleGoHall}
+                onGoCasino={() => {
                   sound.click();
                   setView('casino');
                 }}
-                onOpenTours={() => {
-                  sound.click();
-                  setShowTours(true);
-                }}
-                onOpenAdd={() => {
-                  sound.click();
-                  setShowAdd(true);
-                }}
               />
-            )}
+            </Suspense>
+          )}
 
-            {view === 'room' && (
-              <>
-                <EraRoomScene
-                  year={year}
-                  exhibits={exhibits}
-                  memorizedIds={memorizedIds}
-                  onSelectExhibit={(ex) => {
-                    sound.click();
-                    setSelectedExhibit(ex);
-                  }}
-                  onJumpYear={handleEnterYear}
-                  onOpenAdd={() => {
-                    sound.click();
-                    setShowAdd(true);
-                  }}
-                />
-                <TimelineControl
-                  year={year}
-                  onChangeYear={handleEnterYear}
-                  onPullLever={handlePullLever}
-                />
-              </>
-            )}
-
-            {view === 'casino' && (
-              <Suspense fallback={<div className="panel-box">Ouverture de la Table IA...</div>}>
-                <CasinoMemoryTable
-                  tokens={tokens}
-                  cards={cards}
-                  onTokensDelta={(delta) => setTokens((t) => Math.max(0, t + delta))}
-                  onUnlockCard={handleUnlockCard}
-                  onJumpYear={handleEnterYear}
-                />
-              </Suspense>
-            )}
-
-            {view === '404' && (
-              <Suspense fallback={<div className="panel-box">Chargement...</div>}>
-                <NotFound404
-                  onGoHall={handleGoHall}
-                  onGoCasino={() => {
-                    sound.click();
-                    setView('casino');
-                  }}
-                />
-              </Suspense>
-            )}
-          </>
-        )}
-      </main>
+          {(view === 'hall' || view === 'room') && (
+            <TimelineControl
+              mode={view}
+              year={year}
+              hoveredAction={hoveredAction}
+              rolling={rolling}
+              onChangeYear={handleEnterYear}
+              onPullLever={handlePullLever}
+              onOpenTours={() => {
+                sound.click();
+                setShowTours(true);
+              }}
+              onOpenAdd={() => {
+                sound.click();
+                setShowAdd(true);
+              }}
+            />
+          )}
+        </>
+      )}
 
       <Suspense fallback={null}>
         {selectedExhibit && (
@@ -315,4 +394,3 @@ export function App() {
     </div>
   );
 }
-

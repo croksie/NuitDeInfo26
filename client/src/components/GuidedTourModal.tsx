@@ -35,61 +35,71 @@ export default function GuidedTourModal({
       aria-labelledby="tours-modal-title"
       onClick={onClose}
     >
-      <div className="modal-card" onClick={(e) => e.stopPropagation()}>
-        <div className="modal-header">
+      <div className="comic-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="comic-modal-banner">
           <div>
-            <h2 id="tours-modal-title">🧭 Visites Guidées du Musée</h2>
-            <p style={{ margin: '0.25rem 0 0', color: 'var(--text-muted)', fontSize: '0.88rem' }}>
-              Choisis une étape pour te téléporter directement dans la salle correspondante.
+            <h2
+              id="tours-modal-title"
+              style={{ margin: 0, fontFamily: 'var(--font-title)', color: 'var(--ink)' }}
+            >
+              🧭 Visites Guidées
+            </h2>
+            <p style={{ margin: '0.2rem 0 0', fontWeight: 700, fontSize: '0.86rem', color: 'var(--ink)' }}>
+              Clique sur une étape pour t'y téléporter.
             </p>
           </div>
-          <button type="button" className="btn" onClick={onClose} aria-label="Fermer">
+          <button type="button" className="comic-btn" onClick={onClose} aria-label="Fermer">
             ✕
           </button>
         </div>
 
-        {loading ? (
-          <p>Chargement des parcours...</p>
-        ) : (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: '0.9rem' }}>
-            {tours.map((tour) => (
-              <article
-                key={tour.id}
-                style={{
-                  padding: '0.9rem',
-                  borderRadius: '12px',
-                  border: '1px solid var(--border-color)',
-                  background: 'rgba(255,255,255,0.04)'
-                }}
-              >
-                <span className="rarity-tag rarity-rare">{tour.theme}</span>
-                <h3 style={{ margin: '0.4rem 0 0.2rem' }}>{tour.title}</h3>
-                <p style={{ margin: '0 0 0.65rem', fontSize: '0.86rem', color: 'var(--text-muted)' }}>
-                  {tour.description}
-                </p>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
-                  {tour.exhibitIds.map((id) => {
-                    const ex = exhibitMap.get(id);
-                    if (!ex) return null;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        className="era-tab"
-                        onClick={() => onJumpToExhibit(ex)}
-                      >
-                        {ex.icon} {ex.year} · {ex.title.slice(0, 26)}
-                        {ex.title.length > 26 ? '…' : ''}
-                      </button>
-                    );
-                  })}
-                </div>
-              </article>
-            ))}
-          </div>
-        )}
+        <div className="comic-modal-body">
+          {loading ? (
+            <p style={{ fontWeight: 700 }}>Chargement des parcours...</p>
+          ) : (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '0.85rem' }}>
+              {tours.map((tour) => (
+                <article
+                  key={tour.id}
+                  style={{
+                    padding: '0.85rem',
+                    borderRadius: '14px',
+                    border: '2.5px solid var(--ink)',
+                    background: '#ffffff',
+                    boxShadow: '3px 3px 0 var(--ink)'
+                  }}
+                >
+                  <span className="rarity-pill">{tour.theme}</span>
+                  <h3 style={{ margin: '0.35rem 0 0.2rem', fontFamily: 'var(--font-title)' }}>
+                    {tour.title}
+                  </h3>
+                  <p style={{ margin: '0 0 0.6rem', fontSize: '0.86rem', fontWeight: 600 }}>
+                    {tour.description}
+                  </p>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem' }}>
+                    {tour.exhibitIds.map((id) => {
+                      const ex = exhibitMap.get(id);
+                      if (!ex) return null;
+                      return (
+                        <button
+                          key={id}
+                          type="button"
+                          className="comic-btn"
+                          style={{ padding: '0.3rem 0.65rem', fontSize: '0.8rem' }}
+                          onClick={() => onJumpToExhibit(ex)}
+                        >
+                          {ex.icon} {ex.year} · {ex.title.slice(0, 22)}
+                          {ex.title.length > 22 ? '…' : ''}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
 }
-

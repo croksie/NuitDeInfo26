@@ -1,16 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 interface FloatingCornersProps {
   view: 'hall' | 'room' | 'casino' | '404';
   year: number;
   tokens: number;
+  avatarEmoji: string;
   memorizedCount: number;
   totalExhibits: number;
   cardsCount: number;
   muted: boolean;
+  ecoMode: boolean;
   onToggleMute: () => void;
+  onToggleEco: () => void;
   onGoHall: () => void;
   onGoCasino: () => void;
+  onJackpotTrigger: () => void;
 }
 
 interface PerformanceWithMemory extends Performance {
@@ -23,16 +27,21 @@ export function FloatingCorners({
   view,
   year,
   tokens,
+  avatarEmoji,
   memorizedCount,
   totalExhibits,
   cardsCount,
   muted,
+  ecoMode,
   onToggleMute,
+  onToggleEco,
   onGoHall,
-  onGoCasino
+  onGoCasino,
+  onJackpotTrigger
 }: FloatingCornersProps) {
   const [showStats, setShowStats] = useState(false);
   const [heapMb, setHeapMb] = useState<number | null>(null);
+  const clickTimestampsRef = useRef<number[]>([]);
 
   useEffect(() => {
     const updateMemory = () => {
@@ -45,6 +54,18 @@ export function FloatingCorners({
     const timer = window.setInterval(updateMemory, 4000);
     return () => window.clearInterval(timer);
   }, []);
+
+  const handleTokenClick = () => {
+    const now = Date.now();
+    const recent = clickTimestampsRef.current.filter((t) => now - t < 900);
+    recent.push(now);
+    clickTimestampsRef.current = recent;
+    if (recent.length >= 3) {
+      clickTimestampsRef.current = [];
+      onJackpotTrigger();
+    }
+    onGoCasino();
+  };
 
   return (
     <>
@@ -67,10 +88,10 @@ export function FloatingCorners({
         <button
           type="button"
           className="comic-pill comic-pill--gold"
-          onClick={onGoCasino}
-          title="Ouvrir la Table des Souvenirs (Casino + IA)"
+          onClick={handleTokenClick}
+          title="Table des Souvenirs (Casino + IA) · Astuce: 777 ou 3 clics rapides !"
         >
-          🪙 {tokens}
+          {avatarEmoji} {tokens} 🪙
         </button>
 
         <button
@@ -110,6 +131,17 @@ export function FloatingCorners({
           <div className="stats-row">
             <span>⚡ Mémoire JS</span>
             <strong>{heapMb !== null ? `${heapMb} / 300 Mo` : '< 300 Mo OK'}</strong>
+          </div>
+          <div className="stats-row" style={{ paddingTop: '0.45rem' }}>
+            <span>🌿 Mode Éco</span>
+            <button
+              type="button"
+              className="comic-btn"
+              style={{ padding: '0.18rem 0.55rem', fontSize: '0.78rem', background: ecoMode ? '#6ee7b7' : '#ffffff' }}
+              onClick={onToggleEco}
+            >
+              {ecoMode ? 'ON' : 'OFF'}
+            </button>
           </div>
         </aside>
       )}

@@ -103,3 +103,31 @@ export const ERA_INFO: Record<
   }
 };
 
+export type AvatarId = 'hat' | 'spade' | 'crown' | 'star';
+
+export interface CasinoAvatar {
+  id: AvatarId;
+  emoji: string;
+  label: string;
+  requirementText: string;
+}
+
+export const CASINO_AVATARS: CasinoAvatar[] = [
+  { id: 'hat', emoji: '🎩', label: 'Visiteur Curieux', requirementText: 'Débloqué de base' },
+  { id: 'spade', emoji: '🃏', label: 'As de Pique', requirementText: '1 carte TCG débloquée' },
+  { id: 'crown', emoji: '👑', label: 'Roi des Béquilles 2007', requirementText: '3 cartes TCG ou 150 jetons' },
+  { id: 'star', emoji: '🌟', label: 'Croupier Solarpunk 777', requirementText: 'Easter egg 777 ou 5 cartes TCG' }
+];
+
+export function isAvatarUnlocked(
+  id: AvatarId,
+  cardsCount: number,
+  tokens: number,
+  jackpotUnlocked: boolean
+): boolean {
+  if (id === 'hat') return true;
+  if (id === 'spade') return cardsCount >= 1;
+  if (id === 'crown') return cardsCount >= 3 || tokens >= 150;
+  return jackpotUnlocked || cardsCount >= 5;
+}
+

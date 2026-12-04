@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { EraId, Exhibit, ExhibitCategory, ExhibitRarity, GuidedTour, MuseumData } from './types.js';
+import { broadcastSse } from './events.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DATA_PATH = path.resolve(__dirname, '../data/museum.json');
@@ -176,6 +177,7 @@ export async function addExhibit(input: {
 
   data.exhibits.push(exhibit);
   await persist(data);
+  broadcastSse('exhibit_added', { exhibit });
   return exhibit;
 }
 
@@ -204,6 +206,7 @@ export async function createCustomTour(tour: Omit<GuidedTour, 'id'>): Promise<Gu
   };
   data.tours.push(created);
   await persist(data);
+  broadcastSse('tour_added', { tour: created });
   return created;
 }
 

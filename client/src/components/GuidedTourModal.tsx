@@ -4,12 +4,14 @@ import type { Exhibit, GuidedTour } from '../types.ts';
 interface GuidedTourModalProps {
   exhibits: Exhibit[];
   onJumpToExhibit: (exhibit: Exhibit) => void;
+  onStartTour: (tour: GuidedTour) => void;
   onClose: () => void;
 }
 
 export default function GuidedTourModal({
   exhibits,
   onJumpToExhibit,
+  onStartTour,
   onClose
 }: GuidedTourModalProps) {
   const [tours, setTours] = useState<GuidedTour[]>([]);
@@ -69,7 +71,17 @@ export default function GuidedTourModal({
                     boxShadow: '3px 3px 0 var(--ink)'
                   }}
                 >
-                  <span className="rarity-pill">{tour.theme}</span>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
+                    <span className="rarity-pill">{tour.theme}</span>
+                    <button
+                      type="button"
+                      className="comic-btn comic-btn--gold"
+                      style={{ padding: '0.28rem 0.72rem', fontSize: '0.82rem' }}
+                      onClick={() => onStartTour(tour)}
+                    >
+                      ▶ Lancer la visite ({tour.exhibitIds.length} étapes)
+                    </button>
+                  </div>
                   <h3 style={{ margin: '0.35rem 0 0.2rem', fontFamily: 'var(--font-title)' }}>
                     {tour.title}
                   </h3>

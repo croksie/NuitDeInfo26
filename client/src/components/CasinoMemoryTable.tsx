@@ -1,11 +1,22 @@
 import { useEffect, useRef, useState } from 'react';
-import type { CasinoCard, CasinoGuessResult, CasinoRoundPublic, EraId } from '../types.ts';
+import {
+  CASINO_AVATARS,
+  isAvatarUnlocked,
+  type AvatarId,
+  type CasinoCard,
+  type CasinoGuessResult,
+  type CasinoRoundPublic,
+  type EraId
+} from '../types.ts';
 import { sound } from '../utils/sound.ts';
 import { findClosestPocketIndex, ROULETTE_POCKETS, TemporalRoulette } from './TemporalRoulette.tsx';
 
 interface CasinoMemoryTableProps {
   tokens: number;
   cards: CasinoCard[];
+  avatarId: AvatarId;
+  jackpotUnlocked: boolean;
+  onSelectAvatar: (id: AvatarId) => void;
   onTokensDelta: (delta: number) => void;
   onUnlockCard: (card: CasinoCard) => void;
   onJumpYear: (year: number) => void;
@@ -31,6 +42,9 @@ function getPlayerRank(cardsCount: number, tokens: number): string {
 export default function CasinoMemoryTable({
   tokens,
   cards,
+  avatarId,
+  jackpotUnlocked,
+  onSelectAvatar,
   onTokensDelta,
   onUnlockCard,
   onJumpYear
@@ -63,10 +77,14 @@ export default function CasinoMemoryTable({
     };
   }, []);
 
-  const spinRoulette = async () => {
+  const spinRoulette = async (overrideBet?: number) => {
     if (spinning || submitting) return;
     abortRef.current?.abort();
     if (spinTimerRef.current !== null) window.clearTimeout(spinTimerRef.current);
+
+    if (overrideBet !== undefined) {
+      setBet(overrideBet);
+    }
 
     const controller = new AbortController();
     abortRef.current = controller;
@@ -103,7 +121,7 @@ export default function CasinoMemoryTable({
         return prev + 1800 + delta;
       });
 
-      if (tokens > 0 && bet > tokens) {
+      if (overrideBet === undefined && tokens > 0 && bet > tokens) {
         setBet(Math.max(5, Math.min(tokens, 25)));
       }
 
@@ -178,6 +196,12 @@ export default function CasinoMemoryTable({
     }
   };
 
+  const handleDoubleOrNothing = () => {
+    sound.chip();
+    const doubled = Math.max(10, Math.min(500, Math.min(Math.max(tokens, 10), bet * 2)));
+    void spinRoulette(doubled);
+  };
+
   const selectChip = (amount: number) => {
     sound.chip();
     setBet(amount);
@@ -247,14 +271,14 @@ export default function CasinoMemoryTable({
               wheelAngle={wheelAngle}
               winFlash={winBurst}
               targetYear={round?.year ?? null}
-              onSpinClick={spinRoulette}
+              onSpinClick={() => void spinRoulette()}
             />
 
             <button
               type="button"
               className="comic-btn comic-btn--gold"
               disabled={spinning || submitting}
-              onClick={spinRoulette}
+              onClick={() => void spinRoulette()}
               style={{ fontSize: '1.02rem', padding: '0.62rem 1.3rem' }}
             >
               {spinning
@@ -417,10 +441,19 @@ export default function CasinoMemoryTable({
                       </div>
 
                       <div style={{ display: 'flex', gap: '0.65rem', flexWrap: 'wrap', marginTop: '1rem' }}>
+                        {result.correct && (
+                          <button
+                            type="button"
+                            className="comic-btn comic-btn--rose"
+                            onClick={handleDoubleOrNothing}
+                          >
+                            🔥 Quitte ou Double ({Math.max(10, Math.min(500, Math.min(Math.max(tokens, 10), bet * 2)))} 🪙)
+                          </button>
+                        )}
                         <button
                           type="button"
                           className="comic-btn comic-btn--gold"
-                          onClick={spinRoulette}
+                          onClick={() => void spinRoulette()}
                         >
                           🎡 Rejouer
                         </button>
@@ -460,6 +493,43 @@ export default function CasinoMemoryTable({
               </button>
             </div>
             <div className="comic-modal-body">
+              <div style={{ marginBottom: '1rem' }}>
+                <div style={{ fontFamily: 'var(--font-title)', fontWeight: 700, marginBottom: '0.45rem' }}>
+                  🎭 Avatars du Casino
+                </div>
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: '0.5rem' }}>
+                  {CASINO_AVATARS.map((av) => {
+                    const unlocked = isAvatarUnlocked(av.id, cards.length, tokens, jackpotUnlocked);
+                    const selected = avatarId === av.id;
+                    return (
+                      <button
+                        key={av.id}
+                        type="button"
+                        disabled={!unlocked}
+                        onClick={() => {
+                          sound.chip();
+                          onSelectAvatar(av.id);
+                        }}
+                        style={{
+                          border: '2.5px solid var(--ink)',
+                          borderRadius: '12px',
+                          padding: '0.45rem',
+                          background: selected ? '#fde047' : unlocked ? '#ffffff' : '#e2e8f0',
+                          opacity: unlocked ? 1 : 0.55,
+                          textAlign: 'center',
+                          fontFamily: 'var(--font-ui)'
+                        }}
+                        title={av.requirementText}
+                      >
+                        <div style={{ fontSize: '1.4rem' }}>{unlocked ? av.emoji : '🔒'}</div>
+                        <div style={{ fontWeight: 800, fontSize: '0.76rem' }}>{av.label}</div>
+                        <div style={{ fontSize: '0.68rem', opacity: 0.7 }}>{av.requirementText}</div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
               {cards.length === 0 ? (
                 <p style={{ fontWeight: 700, margin: 0 }}>
                   Gagne une manche à la Roulette Temporelle pour débloquer ta première carte !

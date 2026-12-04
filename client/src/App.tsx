@@ -3,7 +3,14 @@ import { EraRoomScene } from './components/EraRoomScene.tsx';
 import { FloatingCorners } from './components/FloatingCorners.tsx';
 import { HallScene } from './components/HallScene.tsx';
 import { TimelineControl } from './components/TimelineControl.tsx';
-import { yearToEra, type CasinoCard, type Exhibit } from './types.ts';
+import {
+  CASINO_AVATARS,
+  yearToEra,
+  type AvatarId,
+  type CasinoCard,
+  type Exhibit,
+  type GuidedTour
+} from './types.ts';
 import { isSoundMuted, setSoundMuted, sound } from './utils/sound.ts';
 
 const ExhibitModal = lazy(() => import('./components/ExhibitModal.tsx'));
@@ -17,7 +24,11 @@ type ViewMode = 'hall' | 'room' | 'casino' | '404';
 const STORAGE_KEYS = {
   tokens: 'musee2026_tokens',
   memorized: 'musee2026_memorized',
-  cards: 'musee2026_cards'
+  cards: 'musee2026_cards',
+  avatar: 'musee2026_avatar',
+  jackpot: 'musee2026_jackpot777',
+  introSeen: 'musee2026_intro_seen',
+  ecoMode: 'musee2026_eco'
 };
 
 function readInitialTokens(): number {
@@ -44,6 +55,12 @@ function readInitialCards(): CasinoCard[] {
   }
 }
 
+function readInitialAvatar(): AvatarId {
+  const raw = localStorage.getItem(STORAGE_KEYS.avatar);
+  if (raw === 'hat' || raw === 'spade' || raw === 'crown' || raw === 'star') return raw;
+  return 'hat';
+}
+
 export function App() {
   const isUnknownPath =
     typeof window !== 'undefined' &&
@@ -60,15 +77,34 @@ export function App() {
   const [tokens, setTokens] = useState<number>(readInitialTokens);
   const [memorizedList, setMemorizedList] = useState<string[]>(readInitialMemorized);
   const [cards, setCards] = useState<CasinoCard[]>(readInitialCards);
+  const [avatarId, setAvatarId] = useState<AvatarId>(readInitialAvatar);
+  const [jackpotUnlocked, setJackpotUnlocked] = useState<boolean>(
+    () => localStorage.getItem(STORAGE_KEYS.jackpot) === '1'
+  );
+  const [introSeen, setIntroSeen] = useState<boolean>(
+    () => localStorage.getItem(STORAGE_KEYS.introSeen) === '1'
+  );
+  const [ecoMode, setEcoMode] = useState<boolean>(
+    () => localStorage.getItem(STORAGE_KEYS.ecoMode) === '1'
+  );
 
   const [selectedExhibit, setSelectedExhibit] = useState<Exhibit | null>(null);
   const [showTours, setShowTours] = useState<boolean>(false);
   const [showAdd, setShowAdd] = useState<boolean>(false);
   const [muted, setMuted] = useState<boolean>(isSoundMuted);
+  const [activeTour, setActiveTour] = useState<{ tour: GuidedTour; stepIndex: number } | null>(
+    null
+  );
+  const [mcpToast, setMcpToast] = useState<Exhibit | null>(null);
+  const [jackpotBanner, setJackpotBanner] = useState<string | null>(null);
 
   const shellRef = useRef<HTMLDivElement | null>(null);
   const rollTimerRef = useRef<number | null>(null);
+  const toastTimerRef = useRef<number | null>(null);
+  const jackpotTimerRef = useRef<number | null>(null);
+  const keyBufferRef = useRef<string>('');
   const memorizedIds = useMemo(() => new Set(memorizedList), [memorizedList]);
+  const exhibitMap = useMemo(() => new Map(exhibits.map((e) => [e.id, e])), [exhibits]);
 
   useEffect(() => {
     localStorage.setItem(STORAGE_KEYS.tokens, String(tokens));
@@ -83,17 +119,38 @@ export function App() {
   }, [cards]);
 
   useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.avatar, avatarId);
+  }, [avatarId]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.jackpot, jackpotUnlocked ? '1' : '0');
+  }, [jackpotUnlocked]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.introSeen, introSeen ? '1' : '0');
+  }, [introSeen]);
+
+  useEffect(() => {
+    localStorage.setItem(STORAGE_KEYS.ecoMode, ecoMode ? '1' : '0');
+  }, [ecoMode]);
+
+  useEffect(() => {
     return () => {
-      if (rollTimerRef.current !== null) {
-        window.clearTimeout(rollTimerRef.current);
-      }
+      if (rollTimerRef.current !== null) window.clearTimeout(rollTimerRef.current);
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (jackpotTimerRef.current !== null) window.clearTimeout(jackpotTimerRef.current);
     };
   }, []);
 
-  // Parallaxe 2.5D fluide sans aucun re-render React
+  // Parallaxe 2.5D fluide sans aucun re-render React (coupée en Mode Éco)
   useEffect(() => {
     const el = shellRef.current;
     if (!el) return;
+    if (ecoMode) {
+      el.style.setProperty('--px', '0');
+      el.style.setProperty('--py', '0');
+      return;
+    }
 
     let rafId = 0;
     let nextPx = 0;
@@ -115,7 +172,7 @@ export function App() {
       window.removeEventListener('pointermove', onPointerMove);
       if (rafId) window.cancelAnimationFrame(rafId);
     };
-  }, []);
+  }, [ecoMode]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -128,6 +185,31 @@ export function App() {
       .finally(() => setLoading(false));
 
     return () => controller.abort();
+  }, []);
+
+  // Flux temps réel SSE pour voir immédiatement les ajouts faits via MCP
+  useEffect(() => {
+    const es = new EventSource('/api/events');
+    es.addEventListener('exhibit_added', (evt) => {
+      try {
+        const parsed = JSON.parse((evt as MessageEvent).data) as { exhibit: Exhibit };
+        const incoming = parsed.exhibit;
+        setExhibits((prev) => {
+          if (prev.some((e) => e.id === incoming.id)) return prev;
+          return [...prev, incoming].sort((a, b) => a.year - b.year);
+        });
+        if (incoming.source === 'mcp') {
+          sound.token();
+          setMcpToast(incoming);
+          if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+          toastTimerRef.current = window.setTimeout(() => setMcpToast(null), 6500);
+        }
+      } catch {
+        // Ignore malformed SSE payload
+      }
+    });
+
+    return () => es.close();
   }, []);
 
   // Support des liens profonds (#year=2023&exhibit=ex-2023-gaussian)
@@ -150,7 +232,70 @@ export function App() {
     }
   }, [exhibits]);
 
+  const handleUnlockCard = useCallback((card: CasinoCard) => {
+    setCards((prev) => (prev.some((c) => c.id === card.id) ? prev : [card, ...prev]));
+  }, []);
+
+  const triggerJackpot777 = useCallback(() => {
+    sound.win();
+    const bonus = jackpotUnlocked ? 7 : 77;
+    setTokens((t) => t + bonus);
+    if (!jackpotUnlocked) {
+      setJackpotUnlocked(true);
+      setAvatarId('star');
+      handleUnlockCard({
+        id: 'card-777-jackpot',
+        title: 'Le 777 du Croupier Temporel',
+        year: 2046,
+        era: 'solarpunk',
+        rarity: 'legendaire',
+        flavor: 'Easter Egg Casino débloqué !'
+      });
+    }
+    setJackpotBanner(`🎰 JACKPOT 777 ! +${bonus} 🪙 & Avatar 🌟`);
+    if (jackpotTimerRef.current !== null) window.clearTimeout(jackpotTimerRef.current);
+    jackpotTimerRef.current = window.setTimeout(() => setJackpotBanner(null), 2600);
+  }, [handleUnlockCard, jackpotUnlocked]);
+
+  // Accessibilité clavier (Échap, Flèches années, Easter egg 777)
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+      if (e.key === 'Escape') {
+        if (selectedExhibit) setSelectedExhibit(null);
+        else if (showTours) setShowTours(false);
+        else if (showAdd) setShowAdd(false);
+        else if (!introSeen) setIntroSeen(true);
+        return;
+      }
+
+      if (e.key === '7') {
+        keyBufferRef.current = `${keyBufferRef.current}7`.slice(-3);
+        if (keyBufferRef.current === '777') {
+          keyBufferRef.current = '';
+          triggerJackpot777();
+        }
+        return;
+      }
+      keyBufferRef.current = '';
+
+      if (view === 'room' && !selectedExhibit && !showTours && !showAdd) {
+        if (e.key === 'ArrowLeft') {
+          setYear((y) => Math.max(2006, y - 1));
+        } else if (e.key === 'ArrowRight') {
+          setYear((y) => Math.min(2046, y + 1));
+        }
+      }
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [introSeen, selectedExhibit, showAdd, showTours, triggerJackpot777, view]);
+
   const era = view === 'hall' ? 'hall' : yearToEra(year);
+  const avatarEmoji = CASINO_AVATARS.find((a) => a.id === avatarId)?.emoji ?? '🎩';
 
   const handleToggleMute = useCallback(() => {
     setMuted((prev) => {
@@ -228,13 +373,12 @@ export function App() {
     }
   }, []);
 
-  const handleUnlockCard = useCallback((card: CasinoCard) => {
-    setCards((prev) => (prev.some((c) => c.id === card.id) ? prev : [card, ...prev]));
-  }, []);
-
   const handleCreatedExhibit = useCallback((exhibit: Exhibit) => {
     sound.win();
-    setExhibits((prev) => [...prev, exhibit].sort((a, b) => a.year - b.year));
+    setExhibits((prev) => {
+      if (prev.some((e) => e.id === exhibit.id)) return prev;
+      return [...prev, exhibit].sort((a, b) => a.year - b.year);
+    });
     setTokens((t) => t + 20);
     setShowAdd(false);
     setYear(exhibit.year);
@@ -242,24 +386,133 @@ export function App() {
     setSelectedExhibit(exhibit);
   }, []);
 
+  const goToTourStep = useCallback(
+    (tour: GuidedTour, stepIndex: number) => {
+      const targetId = tour.exhibitIds[stepIndex];
+      const ex = targetId ? exhibitMap.get(targetId) : undefined;
+      setActiveTour({ tour, stepIndex });
+      if (ex) {
+        sound.click();
+        setYear(ex.year);
+        setView('room');
+        setSelectedExhibit(ex);
+      }
+    },
+    [exhibitMap]
+  );
+
+  const currentTourExhibit = activeTour
+    ? exhibitMap.get(activeTour.tour.exhibitIds[activeTour.stepIndex]) ?? null
+    : null;
+
   return (
-    <div ref={shellRef} className="app-shell" data-era={era}>
+    <div
+      ref={shellRef}
+      className="app-shell"
+      data-era={era}
+      data-eco={ecoMode ? 'true' : undefined}
+    >
       <FloatingCorners
         view={view}
         year={year}
         tokens={tokens}
+        avatarEmoji={avatarEmoji}
         memorizedCount={memorizedList.length}
         totalExhibits={exhibits.length}
         cardsCount={cards.length}
         muted={muted}
+        ecoMode={ecoMode}
         onToggleMute={handleToggleMute}
+        onToggleEco={() => setEcoMode((e) => !e)}
         onGoHall={handleGoHall}
         onGoCasino={() => {
           sound.click();
           setHoveredAction(null);
           setView('casino');
         }}
+        onJackpotTrigger={triggerJackpot777}
       />
+
+      {jackpotBanner && (
+        <div className="jackpot-banner" role="status" aria-live="polite">
+          {jackpotBanner}
+        </div>
+      )}
+
+      {activeTour && (view === 'room' || view === 'hall') && (
+        <div className="tour-stepper-bar" role="region" aria-label="Visite guidée en cours">
+          <span>
+            🧭 {activeTour.tour.title} ({activeTour.stepIndex + 1}/{activeTour.tour.exhibitIds.length})
+          </span>
+          <button
+            type="button"
+            className="dock-icon-btn"
+            style={{ width: '28px', height: '28px', fontSize: '0.8rem' }}
+            disabled={activeTour.stepIndex <= 0}
+            onClick={() => goToTourStep(activeTour.tour, activeTour.stepIndex - 1)}
+            aria-label="Étape précédente"
+          >
+            ◀
+          </button>
+          <button
+            type="button"
+            className="dock-icon-btn"
+            style={{ width: '28px', height: '28px', fontSize: '0.8rem' }}
+            disabled={activeTour.stepIndex >= activeTour.tour.exhibitIds.length - 1}
+            onClick={() => goToTourStep(activeTour.tour, activeTour.stepIndex + 1)}
+            aria-label="Étape suivante"
+          >
+            ▶
+          </button>
+          {currentTourExhibit && (
+            <button
+              type="button"
+              className="dock-icon-btn dock-icon-btn--gold"
+              style={{ width: '28px', height: '28px', fontSize: '0.8rem' }}
+              onClick={() => {
+                setYear(currentTourExhibit.year);
+                setView('room');
+                setSelectedExhibit(currentTourExhibit);
+              }}
+              title="Rouvrir la fiche de cette étape"
+              aria-label="Ouvrir la fiche de l'étape"
+            >
+              👁️
+            </button>
+          )}
+          <button
+            type="button"
+            className="dock-icon-btn"
+            style={{ width: '28px', height: '28px', fontSize: '0.78rem' }}
+            onClick={() => setActiveTour(null)}
+            aria-label="Quitter la visite guidée"
+          >
+            ✕
+          </button>
+        </div>
+      )}
+
+      {mcpToast && (
+        <div className="mcp-toast" role="status" aria-live="polite">
+          <span>
+            🤖 IA (MCP) a exposé <strong>{mcpToast.title}</strong> ({mcpToast.year}) !
+          </span>
+          <button
+            type="button"
+            className="comic-btn comic-btn--gold"
+            style={{ padding: '0.22rem 0.6rem', fontSize: '0.78rem' }}
+            onClick={() => {
+              const ex = mcpToast;
+              setMcpToast(null);
+              setYear(ex.year);
+              setView('room');
+              setSelectedExhibit(ex);
+            }}
+          >
+            Voir →
+          </button>
+        </div>
+      )}
 
       {loading && exhibits.length === 0 ? (
         <div
@@ -276,6 +529,12 @@ export function App() {
         <>
           {view === 'hall' && (
             <HallScene
+              ecoMode={ecoMode}
+              showIntro={!introSeen}
+              onDismissIntro={() => {
+                sound.click();
+                setIntroSeen(true);
+              }}
               onEnterEra={handleEnterYear}
               onOpenCasino={() => {
                 sound.click();
@@ -299,6 +558,7 @@ export function App() {
               year={year}
               exhibits={exhibits}
               memorizedIds={memorizedIds}
+              ecoMode={ecoMode}
               onSelectExhibit={(ex) => {
                 sound.click();
                 setSelectedExhibit(ex);
@@ -318,6 +578,9 @@ export function App() {
               <CasinoMemoryTable
                 tokens={tokens}
                 cards={cards}
+                avatarId={avatarId}
+                jackpotUnlocked={jackpotUnlocked}
+                onSelectAvatar={setAvatarId}
                 onTokensDelta={(delta) => setTokens((t) => Math.max(0, t + delta))}
                 onUnlockCard={handleUnlockCard}
                 onJumpYear={handleEnterYear}
@@ -378,6 +641,10 @@ export function App() {
               setYear(ex.year);
               setView('room');
               setSelectedExhibit(ex);
+            }}
+            onStartTour={(tour) => {
+              setShowTours(false);
+              goToTourStep(tour, 0);
             }}
             onClose={() => setShowTours(false)}
           />

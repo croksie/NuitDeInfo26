@@ -5,6 +5,7 @@ interface EraRoomSceneProps {
   year: number;
   exhibits: Exhibit[];
   memorizedIds: Set<string>;
+  ecoMode: boolean;
   onSelectExhibit: (exhibit: Exhibit) => void;
   onHoverAction: (label: string | null) => void;
 }
@@ -20,6 +21,7 @@ export function EraRoomScene({
   year,
   exhibits,
   memorizedIds,
+  ecoMode,
   onSelectExhibit,
   onHoverAction
 }: EraRoomSceneProps) {
@@ -41,7 +43,7 @@ export function EraRoomScene({
         style={{ backgroundImage: `url('${ERA_SCENE_IMG[era]}')` }}
       />
       <div className="scene-vignette" />
-      <AtmosphereOverlay mode={era} />
+      {!ecoMode && <AtmosphereOverlay mode={era} />}
 
       {/* Tampon BD animé qui annonce l'année puis s'efface */}
       <div key={year} className="year-stamp-overlay" aria-hidden="true">
@@ -61,11 +63,17 @@ export function EraRoomScene({
         const top = exactYearExhibits.length > 0 ? ex.spotY : 52 + (idx % 2 === 0 ? -6 : 8);
         const verb = `🔍 Examiner (${ex.year}) : ${ex.title}`;
 
+        const fadingClass = visited
+          ? 'hotspot-medallion--visited'
+          : ex.year >= 2027
+            ? 'hotspot-medallion--fading-future'
+            : 'hotspot-medallion--fading';
+
         return (
           <button
             key={ex.id}
             type="button"
-            className={`hotspot-medallion ${visited ? 'hotspot-medallion--visited' : ''}`}
+            className={`hotspot-medallion ${fadingClass}`}
             style={
               {
                 left: `${left}%`,

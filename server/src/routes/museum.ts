@@ -10,6 +10,7 @@ import {
   voteExhibit
 } from '../store.js';
 import { createCasinoRound, resolveCasinoGuess } from '../services/aiCurator.js';
+import { subscribeSse } from '../events.js';
 import type { EraId, ExhibitCategory } from '../types.js';
 
 export const museumRouter = Router();
@@ -28,6 +29,8 @@ const addExhibitSchema = z.object({
   rarity: raritySchema.optional(),
   icon: z.string().max(8).optional()
 });
+
+museumRouter.get('/events', subscribeSse);
 
 museumRouter.get('/health', (_req, res) => {
   res.json({

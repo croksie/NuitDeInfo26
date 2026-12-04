@@ -1221,3 +1221,128 @@ textarea:focus-visible {
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Souvenirs qui s'effacent (sujet 2026) */
+.hotspot-medallion--fading {
+  animation: floatBob 3.4s ease-in-out infinite, memoryFade 3.2s ease-in-out infinite;
+}
+
+.hotspot-medallion--fading-future {
+  animation: floatBob 3.4s ease-in-out infinite, memoryFadeFuture 2.4s ease-in-out infinite;
+}
+
+@keyframes memoryFade {
+  0%,
+  100% {
+    opacity: 0.96;
+    filter: none;
+  }
+  50% {
+    opacity: 0.62;
+    filter: blur(0.6px) saturate(0.75);
+  }
+}
+
+@keyframes memoryFadeFuture {
+  0%,
+  100% {
+    opacity: 0.92;
+    filter: none;
+  }
+  50% {
+    opacity: 0.48;
+    filter: blur(1.1px) saturate(0.55);
+  }
+}
+
+/* Bulle d'intro BD (première visite Hall) */
+.intro-bubble {
+  position: fixed;
+  left: 50%;
+  bottom: 92px;
+  transform: translateX(-50%);
+  z-index: 32;
+  width: min(92vw, 480px);
+  padding: 0.95rem 1.15rem;
+  border-radius: 18px;
+  border: 3px solid var(--ink);
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 6px 6px 0 var(--ink);
+  animation: modalPop 0.28s cubic-bezier(0.22, 1.25, 0.36, 1);
+}
+
+/* Ruban flottant de visite guidée pas-à-pas */
+.tour-stepper-bar {
+  position: fixed;
+  left: 50%;
+  top: 16px;
+  transform: translateX(-50%);
+  z-index: 31;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  flex-wrap: wrap;
+  justify-content: center;
+  max-width: min(94vw, 560px);
+  padding: 0.38rem 0.72rem;
+  border-radius: 999px;
+  border: 2.5px solid var(--ink);
+  background: rgba(255, 253, 245, 0.95);
+  color: var(--ink);
+  font-family: var(--font-title);
+  font-size: 0.85rem;
+  font-weight: 600;
+  box-shadow: 4px 4px 0 var(--ink);
+}
+
+/* Toast temps réel SSE quand une IA agit via MCP */
+.mcp-toast {
+  position: fixed;
+  left: 16px;
+  bottom: 84px;
+  z-index: 42;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  max-width: min(90vw, 400px);
+  padding: 0.58rem 0.85rem;
+  border-radius: 16px;
+  border: 2.5px solid var(--ink);
+  background: #e0f2fe;
+  color: var(--ink);
+  font-family: var(--font-title);
+  font-size: 0.86rem;
+  font-weight: 600;
+  box-shadow: 5px 5px 0 var(--ink);
+  animation: modalPop 0.25s cubic-bezier(0.22, 1.25, 0.36, 1);
+}
+
+/* Bannière Jackpot 777 */
+.jackpot-banner {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 55;
+  padding: 0.75rem 1.4rem;
+  border-radius: 999px;
+  border: 3px solid var(--ink);
+  background: linear-gradient(135deg, #fde047, #f59e0b);
+  color: var(--ink);
+  font-family: var(--font-title);
+  font-size: 1.15rem;
+  font-weight: 700;
+  box-shadow: 6px 6px 0 var(--ink);
+  animation: modalPop 0.28s cubic-bezier(0.22, 1.35, 0.36, 1);
+  pointer-events: none;
+}
+
+/* Mode Éco / Basse Conso (Salvia + Red Bull) */
+[data-eco='true'] *,
+[data-eco='true'] *::before,
+[data-eco='true'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}

@@ -1,6 +1,9 @@
 import { AtmosphereOverlay } from './AtmosphereOverlay.tsx';
 
 interface HallSceneProps {
+  ecoMode: boolean;
+  showIntro: boolean;
+  onDismissIntro: () => void;
   onEnterEra: (year: number) => void;
   onOpenCasino: () => void;
   onOpenTours: () => void;
@@ -9,6 +12,9 @@ interface HallSceneProps {
 }
 
 export function HallScene({
+  ecoMode,
+  showIntro,
+  onDismissIntro,
   onEnterEra,
   onOpenCasino,
   onOpenTours,
@@ -22,7 +28,7 @@ export function HallScene({
         style={{ backgroundImage: "url('/scenes/hall.jpg')" }}
       />
       <div className="scene-vignette" />
-      <AtmosphereOverlay mode="hall" />
+      {!ecoMode && <AtmosphereOverlay mode="hall" />}
 
       {/* Aile du Passé — arche cyan à gauche */}
       <button
@@ -103,6 +109,21 @@ export function HallScene({
         <span className="hotspot-emoji" aria-hidden="true">🌱</span>
         <span className="hotspot-tooltip">Aile du Futur · 2027–2046</span>
       </button>
+
+      {showIntro && (
+        <aside className="intro-bubble" role="dialog" aria-label="Introduction du voyage temporel">
+          <div style={{ fontWeight: 800, fontFamily: 'var(--font-title)', fontSize: '1.05rem', marginBottom: '0.25rem' }}>
+            🌙 De retour de 2046…
+          </div>
+          <p style={{ margin: '0 0 0.65rem', fontSize: '0.88rem', fontWeight: 600, lineHeight: 1.45 }}>
+            Ton voyage via une obscure IA s’efface déjà ! Clique sur les portes du Hall pour sauver
+            les réussites de l’Humanité (2006–2046) avant l’oubli.
+          </p>
+          <button type="button" className="comic-btn comic-btn--gold" onClick={onDismissIntro}>
+            C’est parti ! ✨
+          </button>
+        </aside>
+      )}
     </section>
   );
 }

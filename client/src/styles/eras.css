@@ -1,0 +1,70 @@
+:root {
+  --bg-page: #0b1221;
+  --bg-panel: rgba(15, 25, 45, 0.88);
+  --bg-card: rgba(20, 34, 61, 0.92);
+  --border-color: rgba(125, 211, 252, 0.3);
+  --text-main: #f1f5f9;
+  --text-muted: #94a3b8;
+  --accent: #38bdf8;
+  --accent-2: #fbbf24;
+  --glow: 0 0 24px rgba(56, 189, 248, 0.28);
+  --font-display: 'Segoe UI', system-ui, -apple-system, sans-serif;
+  --radius: 16px;
+}
+
+/* Ère 1 : 2006-2012 — Web 2.0 / Frutiger Aero */
+[data-era='web2'] {
+  --bg-page: #062847;
+  --bg-panel: rgba(10, 56, 94, 0.88);
+  --bg-card: linear-gradient(180deg, rgba(255, 255, 255, 0.18), rgba(14, 116, 144, 0.45));
+  --border-color: rgba(125, 211, 252, 0.6);
+  --text-main: #f0f9ff;
+  --text-muted: #bae6fd;
+  --accent: #22d3ee;
+  --accent-2: #a3e635;
+  --glow: 0 8px 28px rgba(34, 211, 238, 0.35);
+  --radius: 18px;
+}
+
+/* Ère 2 : 2013-2022 — Mèmes, Mobile & Pop Culture */
+[data-era='memes'] {
+  --bg-page: #1e1233;
+  --bg-panel: rgba(42, 22, 74, 0.9);
+  --bg-card: rgba(59, 29, 102, 0.92);
+  --border-color: rgba(244, 114, 182, 0.55);
+  --text-main: #fdf4ff;
+  --text-muted: #e9d5ff;
+  --accent: #f472b6;
+  --accent-2: #facc15;
+  --glow: 0 6px 24px rgba(244, 114, 182, 0.32);
+  --radius: 12px;
+}
+
+/* Ère 3 : 2023-2032 — IA, Spatial & Éveil Sobre */
+[data-era='ai'] {
+  --bg-page: #070b14;
+  --bg-panel: rgba(13, 19, 34, 0.9);
+  --bg-card: rgba(17, 26, 46, 0.92);
+  --border-color: rgba(129, 140, 248, 0.45);
+  --text-main: #eef2ff;
+  --text-muted: #a5b4fc;
+  --accent: #818cf8;
+  --accent-2: #2dd4bf;
+  --glow: 0 0 28px rgba(129, 140, 248, 0.35);
+  --radius: 16px;
+}
+
+/* Ère 4 : 2033-2046 — Solarpunk & Futur Joyeux */
+[data-era='solarpunk'] {
+  --bg-page: #0c2419;
+  --bg-panel: rgba(17, 46, 33, 0.88);
+  --bg-card: rgba(24, 62, 44, 0.92);
+  --border-color: rgba(110, 231, 183, 0.5);
+  --text-main: #ecfdf5;
+  --text-muted: #a7f3d0;
+  --accent: #34d399;
+  --accent-2: #fbbf24;
+  --glow: 0 8px 28px rgba(52, 211, 153, 0.3);
+  --radius: 22px;
+}
+

@@ -1,0 +1,19 @@
+{
+  "name": "musee-humanite-2026",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Musée des réussites de l'Humanité (2006-2046) - Nuit de l'Info 2026",
+  "scripts": {
+    "install:all": "npm install --prefix server && npm install --prefix client",
+    "dev:server": "npm --prefix server run dev",
+    "dev:client": "npm --prefix client run dev",
+    "dev": "npx concurrently -n server,client -c cyan,magenta \"npm run dev:server\" \"npm run dev:client\"",
+    "build": "npm --prefix server run build && npm --prefix client run build",
+    "start": "npm --prefix server run start",
+    "mcp:stdio": "npm --prefix server run mcp:stdio"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
+
